@@ -81,9 +81,10 @@ fields:
     {% if jobs %}
       <ul class="jobs-list__items">
         {% for item in jobs %}
-          <li class="jobs-item">
+          <li class="jobs-item{% if item.draft %} jobs-item--draft{% endif %}">
             <div class="jobs-item__body">
               {{ heading_text(item.title, 1, {class: 'jobs-item__title'}, item.url) }}
+              {%- if item.draft %} <span class="jobs-item__badge">{{ t(item.online ? 'Pending changes' : 'Draft') }}</span>{% endif %}
               {{ _self.facts(item) }}
               {% if item.teaser %}<p class="jobs-item__text">{{ item.teaser }}</p>{% endif %}
             </div>

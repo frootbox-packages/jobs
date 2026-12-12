@@ -145,6 +145,57 @@ final readonly class JobStore
     }
 
     /**
+     * The jobs as editors see them on the website (decision 0412): the
+     * published ones and the drafts, a draft in front of its published
+     * version, the newest first; with a space only its jobs. A job that
+     * was never published has no address yet.
+     *
+     * @return list<PublishedJob>
+     */
+    public function shown(?string $space = null): array
+    {
+        $jobs = [];
+
+        foreach ($this->revisions->fetch(['where' => ['type' => self::TYPE, 'status' => [RevisionStatus::Draft->value, RevisionStatus::Published->value]], 'order' => 'id']) as $revision) {
+            $draft = RevisionStatus::Draft === $revision->status;
+
+            // The draft wins over the published version it changes.
+            if (isset($jobs[$revision->entityId]) && !$draft) {
+                $jobs[$revision->entityId] = new PublishedJob($revision->entityId, $jobs[$revision->entityId]->data, $jobs[$revision->entityId]->posted, $revision->unpublishAt, true, true);
+
+                continue;
+            }
+
+            $jobs[$revision->entityId] = new PublishedJob(
+                $revision->entityId,
+                $this->load($revision->data),
+                $this->posted($revision->entityId) ?? $revision->publishedAt ?? $revision->createdAt,
+                $revision->unpublishAt,
+                $draft,
+                !$draft || isset($jobs[$revision->entityId]),
+            );
+        }
+
+        $jobs = array_values(array_filter($jobs, static fn(PublishedJob $job): bool => null === $space || $space === $job->data->space));
+        usort($jobs, static fn(PublishedJob $a, PublishedJob $b): int => [$b->posted, $b->id] <=> [$a->posted, $a->id]);
+
+        return $jobs;
+    }
+
+    /**
+     * One job as editors see it (decision 0412): its draft, else the
+     * published version; null without either.
+     */
+    public function findShown(string $id): ?PublishedJob
+    {
+        $draft = $this->revisions->draft(self::TYPE, $id);
+        $published = $this->revisions->published(self::TYPE, $id);
+        $revision = $draft ?? $published;
+
+        return null === $revision ? null : new PublishedJob($id, $this->load($revision->data), $this->posted($id) ?? $revision->publishedAt ?? $revision->createdAt, $published?->unpublishAt, null !== $draft, null !== $published);
+    }
+
+    /**
      * One published job, null if it is not online.
      */
     public function find(string $id): ?PublishedJob

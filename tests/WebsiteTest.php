@@ -67,6 +67,31 @@ final class WebsiteTest extends JobsTestCase
         self::assertStringNotContainsString('Only English', $html, 'Only jobs in the language of the page.');
     }
 
+    public function testListsTheDraftsForEditors(): void
+    {
+        $barista = $this->job(['de' => ['title' => 'Barista']]);
+        $this->runner()->run(new UpdateJob($barista, ['de' => ['title' => 'Barista (m/w/d)']]));
+        $dishwasher = $this->job(['de' => ['title' => 'Spülkraft']], publish: false);
+        $store = $this->get(JobStore::class);
+
+        self::assertSame(['Barista'], array_map(static fn($job): string => $job->data->text('de')->title ?? '', $store->allPublished()), 'Visitors get the published version.');
+
+        $shown = $store->shown();
+        self::assertSame([$dishwasher, $barista], array_map(static fn($job): string => $job->id, $shown), 'The newest first, the draft in front of the published version (decision 0412).');
+        self::assertSame([[true, false], [true, true]], array_map(static fn($job): array => [$job->draft, $job->online], $shown));
+        self::assertSame('Barista (m/w/d)', $shown[1]->data->text('de')?->title);
+        self::assertSame([], $store->shown('other'));
+
+        self::assertSame(['Barista (m/w/d)', true, true], [$store->findShown($barista)?->data->text('de')?->title, $store->findShown($barista)?->draft, $store->findShown($barista)?->online]);
+        self::assertSame([true, false], [$store->findShown($dishwasher)?->draft, $store->findShown($dishwasher)?->online]);
+        self::assertNull($store->findShown('01JNOTTHERE000000000000000'));
+
+        $entries = $this->get(JobPlugin::class)->entries('default', 'de');
+        self::assertSame([['Spülkraft', true, false], ['Barista (m/w/d)', true, true]], array_map(static fn($entry): array => [$entry->title, $entry->draft, $entry->published], $entries), 'For the panel at the block.');
+        self::assertSame('New job', $this->get(JobPlugin::class)->editing()->create);
+        self::assertSame('Spülkraft', $this->get(JobPlugin::class)->entries('default', 'en')[0]->title, 'A title from another language rather than none.');
+    }
+
     public function testFiltersByKindAndLocationWithoutAScript(): void
     {
         $harbour = $this->location('Café am Hafen');

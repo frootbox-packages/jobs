@@ -8,8 +8,10 @@ declare(strict_types=1);
 
 namespace Frootbox\Jobs;
 
+use Frootbox\Core\Plugin\Editable;
+use Frootbox\Core\Plugin\Editing;
 use Frootbox\Core\Plugin\Offer;
-use Frootbox\Core\Plugin\Plugin;
+use Frootbox\Core\Plugin\PluginEntry;
 use Frootbox\Jobs\Job\JobStore;
 use Frootbox\Jobs\Job\JobText;
 
@@ -17,9 +19,10 @@ use Frootbox\Jobs\Job\JobText;
  * The jobs as a plugin (decisions 0231, 0232): a page that shows a space
  * lists its jobs at plugin(), each published job has its address below
  * that page, its slug. The teaser and the image describe it for search
- * engines and sharing (decision 0223).
+ * engines and sharing (decision 0223). Editors create, change and
+ * publish jobs right at the block (decision 0412).
  */
-final readonly class JobPlugin implements Plugin
+final readonly class JobPlugin implements Editable
 {
     public const string LIST_BLOCK = 'frootbox/jobs/JobList';
 
@@ -43,6 +46,34 @@ final readonly class JobPlugin implements Plugin
     public function details(): Offer
     {
         return Offer::Required;
+    }
+
+    public function editing(): Editing
+    {
+        return new Editing('New job', 'frootbox.jobs.jobs.new', 'frootbox.jobs.jobs.show');
+    }
+
+    public function entries(string $space, string $language): array
+    {
+        $entries = [];
+
+        foreach ($this->store->shown($space) as $job) {
+            $title = $job->data->text($language)->title ?? '';
+
+            if ('' === $title) {
+                foreach ($job->data->translations as $text) {
+                    if ('' !== $text->title) {
+                        $title = $text->title;
+
+                        break;
+                    }
+                }
+            }
+
+            $entries[] = new PluginEntry($job->id, $title, $job->draft, $job->online);
+        }
+
+        return $entries;
     }
 
     public function categories(): Offer

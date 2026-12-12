@@ -12,6 +12,8 @@ use Frootbox\Core\Category\Category;
 use Frootbox\Core\Category\ObjectCategories;
 use Frootbox\Core\Component\BlockContext;
 use Frootbox\Core\Component\BlockController;
+use Frootbox\Core\ObjectField\MarkedObjects;
+use Frootbox\Core\Page\EditMode;
 use Frootbox\Core\Page\Slug;
 use Frootbox\Core\Plugin\CategoryPages;
 use Frootbox\Core\Plugin\Space;
@@ -29,6 +31,8 @@ use Frootbox\Jobs\Website\JobRendering;
  * without a script, of the space the page shows: the view of the jobs at
  * plugin() (decision 0232). Below the page each job has its address,
  * there the view shows the job with the application form (decision 0231).
+ * While drafts are shown, the list holds the drafts as well and the
+ * editor bar publishes them with the page (decision 0412).
  */
 final readonly class JobList implements BlockController
 {
@@ -39,6 +43,8 @@ final readonly class JobList implements BlockController
         private ObjectCategories $categories,
         private ObjectTags $tags,
         private CategoryPages $pages,
+        private EditMode $mode,
+        private MarkedObjects $marked,
     ) {}
 
     public function data(BlockContext $context): array
@@ -48,15 +54,21 @@ final readonly class JobList implements BlockController
         $subpage = $context->subpage;
         $form = \is_string($context->options['form'] ?? null) ? $context->options['form'] : '';
 
+        $editing = $this->mode->active();
+
         if (null !== $subpage && JobStore::TYPE === $subpage->target->type) {
-            $job = $this->store->find($subpage->target->id);
+            $job = $editing ? $this->store->findShown($subpage->target->id) : $this->store->find($subpage->target->id);
 
             if (null !== $job && isset($job->data->translations[$language])) {
+                $this->mark([$job], $language);
+
                 return ['job' => $this->rendering->detail($job, $language, $context->language), 'form' => $form, 'back' => $base];
             }
         }
 
-        $jobs = array_values(array_filter($this->store->allPublished($context->plugin->space ?? Space::DEFAULT), static fn(PublishedJob $job): bool => isset($job->data->translations[$language])));
+        $space = $context->plugin->space ?? Space::DEFAULT;
+        $jobs = array_values(array_filter($editing ? $this->store->shown($space) : $this->store->allPublished($space), static fn(PublishedJob $job): bool => isset($job->data->translations[$language])));
+        $this->mark($jobs, $language);
         $images = true === ($context->options['images'] ?? false);
         $filtering = false !== ($context->options['filters'] ?? true);
 
@@ -185,4 +197,24 @@ final readonly class JobList implements BlockController
 
         return null === $page ? $link(['category' => $slug], null) : $link(['category' => null], $page);
     }
+
+    /**
+     * The drafts the page shows, so the editor bar publishes and
+     * discards them with the page (decisions 0241, 0412).
+     *
+     * @param list<PublishedJob> $jobs
+     */
+    private function mark(array $jobs, string $language): void
+    {
+        if (!$this->mode->active()) {
+            return;
+        }
+
+        foreach ($jobs as $job) {
+            if ($job->draft && !$this->marked->has(JobStore::TYPE, $job->id)) {
+                $this->marked->add(JobStore::TYPE, $job->id, 'Jobs', $job->data->text($language)->title ?? '', true);
+            }
+        }
+    }
+
 }

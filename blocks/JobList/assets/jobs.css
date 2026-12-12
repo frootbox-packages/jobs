@@ -56,3 +56,6 @@
 @container (max-width: 30rem) {
   .jobs-item:has(.jobs-item__media) { grid-template-columns: 1fr; }
 }
+
+/* A draft in the editing mode (decision 0412). */
+.jobs-item__badge { display: inline-block; margin-inline-start: 0.5em; padding: 0.1em 0.5em; border: 1px solid currentColor; border-radius: 1em; font-size: 0.75em; vertical-align: middle; opacity: 0.8; }

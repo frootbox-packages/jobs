@@ -64,7 +64,10 @@ final readonly class JobRendering
             'target' => JobStore::target($job->id),
             'title' => $text->title,
             'teaser' => $text->teaser,
-            'url' => $this->url($job->id, $language),
+            // A job that was never published has no address yet (decision 0412).
+            'url' => $job->online ? $this->url($job->id, $language) : null,
+            'draft' => $job->draft,
+            'online' => $job->online,
             'types' => array_map(static fn(JobType $type): string => $type->title(), $job->data->types),
             'workplace' => Workplace::OnSite === $job->data->workplace ? null : $job->data->workplace->title(),
             'location' => null === $location ? null : $location->text($language)->name,

@@ -9,12 +9,22 @@ declare(strict_types=1);
 namespace Frootbox\Jobs\Tests;
 
 use Frootbox\Backend\Tests\Support\BackendTestCase;
+use Frootbox\Backend\View\EditorBar;
 use Frootbox\Core\Action\Context;
+use Frootbox\Core\Auth\AuthenticationMiddleware;
 use Frootbox\Core\Extension\Extensions;
+use Frootbox\Core\Page\CreatePage;
+use Frootbox\Core\Page\EditMode;
+use Frootbox\Core\Page\PublishPages;
+use Frootbox\Core\Plugin\AssignPlugin;
 use Frootbox\Core\Plugin\CreateSpace;
 use Frootbox\Core\Plugin\SpaceScopes;
+use Frootbox\Core\Tests\Support\FixtureSite;
 use Frootbox\Core\User\AssignRole;
 use Frootbox\Core\User\CreateRole;
+use Frootbox\Jobs\Job\PublishJobs;
+use Frootbox\Jobs\Job\UpdateJob;
+use Frootbox\Jobs\JobPlugin;
 use Frootbox\Jobs\Backend\JobHandler;
 use Frootbox\Jobs\Backend\JobsHandler;
 use Frootbox\Jobs\Job\CreateJob;
@@ -24,18 +34,65 @@ use Frootbox\People\Tests\PeopleTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 
 #[CoversClass(JobsHandler::class)]
+#[CoversClass(EditorBar::class)]
 #[CoversClass(JobHandler::class)]
 #[CoversClass(JobsExtension::class)]
 final class BackendTest extends BackendTestCase
 {
     protected function extensions(): Extensions
     {
-        return new Extensions([self::backend(), PeopleTestCase::package(), JobsTestCase::package()], 'jobs-backend');
+        return new Extensions([self::backend(), ...FixtureSite::extensions('base', 'site')->packages, PeopleTestCase::package(), JobsTestCase::package()], 'jobs-backend');
     }
 
     protected function config(): array
     {
-        return ['languages' => ['de' => ['title' => 'Deutsch'], 'en' => ['title' => 'English']]];
+        return ['app' => ['url' => 'https://example.org'], 'theme' => 'acme/site', 'languages' => ['de' => ['title' => 'Deutsch'], 'en' => ['title' => 'English']]];
+    }
+
+    public function testEditorsLookAfterTheJobsAtTheBlock(): void
+    {
+        $start = $this->runner()->run(new CreatePage('acme/base/Page', ['de' => ['title' => 'Start', 'content' => ['fields' => ['heading' => 'Start'], 'areas' => ['main' => []]]]]), Context::system())->id;
+        $jobs = $this->runner()->run(new CreatePage('acme/base/Page', ['de' => ['title' => 'Jobs', 'content' => ['fields' => ['heading' => 'Jobs'], 'areas' => ['main' => []]]]], $start), Context::system())->id;
+        $this->runner()->run(new AssignPlugin($jobs, JobStore::TYPE), Context::system());
+        $this->runner()->run(new PublishPages([$start, $jobs]), Context::system());
+        $barista = $this->runner()->run(new CreateJob(['de' => ['title' => 'Barista']]), Context::system())->id;
+        $this->runner()->run(new PublishJobs([$barista]), Context::system());
+        $this->runner()->run(new UpdateJob($barista, ['de' => ['title' => 'Barista (m/w/d)']]), Context::system());
+        $dishwasher = $this->runner()->run(new CreateJob(['de' => ['title' => 'Spülkraft']]), Context::system())->id;
+        $this->createUser('editor@example.org', ['editor']);
+        $cookies = [AuthenticationMiddleware::COOKIE => $this->signIn('editor@example.org'), EditMode::COOKIE => '1'];
+
+        $visitor = $this->html($this->request('GET', '/jobs'));
+        self::assertStringContainsString('>Barista</a>', $visitor);
+        self::assertStringNotContainsString('Spülkraft', $visitor);
+
+        $html = $this->html($this->request('GET', '/jobs', cookies: $cookies));
+        self::assertStringContainsString('<a href="/jobs/barista">Barista (m/w/d)</a>', $html, 'Editors see the drafts in the list (decision 0412).');
+        self::assertStringContainsString('<li class="jobs-item jobs-item--draft">', $html);
+        self::assertMatchesRegularExpression('~class="jobs-item__title">Spülkraft</h\d> <span class="jobs-item__badge">Entwurf</span>~', $html, 'A job that was never published has no address yet.');
+        self::assertStringContainsString('<span class="jobs-item__badge">Änderungen offen</span>', $html);
+        self::assertStringContainsString('Barista (m/w/d)', $this->html($this->request('GET', '/jobs/barista', cookies: $cookies)), 'The page of a job shows its draft.');
+
+        $config = $this->bar($html);
+        self::assertSame([$dishwasher, $barista], array_column($config['objects'], 'id'), 'The bar publishes them with the page (decision 0241).');
+        self::assertSame('Stellenangebote „Spülkraft“', $config['objects'][0]['name']);
+        $plugin = $config['plugin'];
+        self::assertIsArray($plugin);
+        self::assertSame(JobStore::TYPE, $plugin['type']);
+        self::assertSame('default', $plugin['space']);
+        self::assertSame('Stellenangebote', $plugin['label']);
+        self::assertSame(JobPlugin::LIST_BLOCK, $plugin['block']);
+        self::assertSame('Neue Stelle', $plugin['create'], 'Editors may create jobs.');
+        self::assertSame('/cms/vacancies/new?space=default', $plugin['new']);
+        self::assertSame([
+            ['id' => $dishwasher, 'title' => 'Spülkraft', 'draft' => true, 'published' => false, 'url' => null, 'edit' => '/cms/vacancies/' . $dishwasher, 'publish' => true, 'discard' => true, 'unpublish' => false, 'delete' => true],
+            ['id' => $barista, 'title' => 'Barista (m/w/d)', 'draft' => true, 'published' => true, 'url' => '/jobs/barista', 'edit' => '/cms/vacancies/' . $barista, 'publish' => true, 'discard' => true, 'unpublish' => true, 'delete' => true],
+        ], $plugin['entries']);
+        self::assertSame('Offline nehmen', $config['labels']['entryUnpublish']);
+        self::assertSame('„{title}“ löschen? Die Versionen bleiben.', $config['labels']['entryDeleteConfirm']);
+
+        self::assertNull($this->bar($this->html($this->request('GET', '/', cookies: $cookies)))['plugin'], 'A page without a plugin.');
+        self::assertStringContainsString('fb-embedded', $this->html($this->request('GET', '/cms/vacancies/new', session: $cookies[AuthenticationMiddleware::COOKIE])), 'The form in a frame leaves out the sidebar.');
     }
 
     public function testEditorsWriteAndPublishJobs(): void
@@ -148,4 +205,21 @@ final class BackendTest extends BackendTestCase
 
         return $id;
     }
+
+    /**
+     * @return array{objects: list<array{id: string, name: string}>, plugin: array<string, mixed>|null, labels: array<string, string>}
+     */
+    private function bar(string $html): array
+    {
+        self::assertSame(1, preg_match('~<script type="application/json" id="fb-edit-config">(.*?)</script>~s', $html, $match), 'The bar is in the page.');
+        $config = json_decode($match[1], true, flags: \JSON_THROW_ON_ERROR);
+        self::assertIsArray($config);
+        self::assertIsArray($config['objects'] ?? null);
+        self::assertArrayHasKey('plugin', $config);
+        self::assertIsArray($config['labels'] ?? null);
+
+        /** @var array{objects: list<array{id: string, name: string}>, plugin: array<string, mixed>|null, labels: array<string, string>} $config */
+        return $config;
+    }
+
 }
