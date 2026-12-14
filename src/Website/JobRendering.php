@@ -13,6 +13,7 @@ use DateTimeInterface;
 use Frootbox\Core\Config\Config;
 use Frootbox\Core\Field\Field;
 use Frootbox\Core\Field\FieldTypes;
+use Frootbox\Core\Language\SiteName;
 use Frootbox\Core\Url\Urls;
 use Frootbox\Jobs\Job\JobData;
 use Frootbox\Jobs\Job\JobStore;
@@ -46,6 +47,7 @@ final readonly class JobRendering
         private FieldTypes $types,
         private Urls $urls,
         private Config $config,
+        private SiteName $siteName,
         private LocationStore $locations,
         private Cards $cards,
     ) {}
@@ -174,7 +176,7 @@ final readonly class JobRendering
         // The address of the website from the config: blocks do not know the request.
         $site = $this->config->string('app.url', '');
         $site = '' === $site ? null : rtrim($site, '/');
-        $name = $this->config->string('app.name', '');
+        $name = $this->siteName->in($language, '');
         $types = array_values(array_unique(array_map(static fn(JobType $type): string => $type->schema(), $data->types)));
 
         return array_filter([
