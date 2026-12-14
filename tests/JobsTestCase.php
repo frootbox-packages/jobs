@@ -21,9 +21,6 @@ use Frootbox\Core\Plugin\AssignPlugin;
 use Frootbox\Core\Plugin\Space;
 use Frootbox\Core\Tests\Support\FixtureSite;
 use Frootbox\Core\Tests\Support\NotesTestCase;
-use Frootbox\Forms\Captcha\Proofs;
-use Frootbox\Forms\Entry\Entries;
-use Frootbox\Forms\Website\Sendings;
 use Frootbox\Jobs\Job\CreateJob;
 use Frootbox\Jobs\Job\JobStore;
 use Frootbox\Jobs\Job\PublishJobs;
@@ -53,10 +50,6 @@ abstract class JobsTestCase extends NotesTestCase
         return ExtensionPackage::fromManifest('frootbox/forms', (string) realpath(self::ROOT . '/../forms'), psr4: ['Frootbox\Forms\\' => ['src/'], 'Frootbox\Forms\Migrations\\' => ['migrations/']]);
     }
 
-    protected function tables(): array
-    {
-        return [Entries::TABLE, Sendings::TABLE, Proofs::TABLE];
-    }
 
     protected function environment(): Environment
     {
